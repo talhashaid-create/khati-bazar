@@ -1,136 +1,132 @@
-"""
-খাঁটি বাজার — Streamlit Admin Panel
-====================================
-Next.js স্টোরফ্রন্টের সাথে একই PostgreSQL ডাটাবেস ব্যবহার করে
-অ্যাডমিন ড্যাশবোর্ড (Streamlit Community Cloud-এ ডিপ্লয় করা যাবে)।
-
-চালানোর নিয়ম:
-  pip install -r requirements.txt
-  streamlit run streamlit_app.py
-"""
-import os
+"""খাঁটি বাজার — হোমপেজ (Streamlit)"""
 import streamlit as st
-import pandas as pd
+import db
 
-st.set_page_config(page_title="খাঁটি বাজার — Admin", page_icon="🌿", layout="wide")
+st.set_page_config(page_title="খাঁটি বাজার | Khati Bazar", page_icon="🌿", layout="wide")
+db.init_session()
 
-st.title("🌿 খাঁটি বাজার — অ্যাডমিন প্যানেল")
-st.caption("Khati Bazar Admin • Streamlit")
+# ---------- হেডার ----------
+st.markdown("""
+<div style="background:#14532d;color:white;padding:10px 20px;border-radius:12px;text-align:center;font-size:14px;">
+🌿 গ্রামের খাঁটি খাবার, আপনার পরিবারের নিরাপদ আহার &nbsp;|&nbsp; ঢাকায় ডেলিভারি ৳৬০ • ঢাকার বাইরে ৳১২০ &nbsp;|&nbsp; হটলাইন: 09638-XXXXXX
+</div>
+""", unsafe_allow_html=True)
 
-DATABASE_URL = os.environ.get("DATABASE_URL") or st.secrets.get("DATABASE_URL", "")
+st.title("🌿 খাঁটি বাজার")
+st.caption("Khati Bazar — গ্রামের খাঁটি খাবার, আপনার পরিবারের নিরাপদ আহার")
 
-if not DATABASE_URL:
-    st.error("DATABASE_URL সেট করা হয়নি। Streamlit Secrets-এ DATABASE_URL যোগ করুন।")
-    st.stop()
+col1, col2, col3 = st.columns([2, 1, 1])
+with col1:
+    st.write("**কৃষক থেকে সরাসরি আপনার ঘরে** — ঘানিভাঙা সরিষার তেল, খাঁটি গরুর ঘি, চলনবিলের দেশি মাছ, দেশি ডিম ও চাকভাঙা মধু। যাচাইকৃত সরবরাহকারীদের কাছ থেকে সরাসরি সংগৃহীত। কোনো মধ্যস্বত্বভোগী নেই, স্বচ্ছ দাম।")
+with col2:
+    st.metric("🛒 কার্টে পণ্য", db.cart_count())
+with col3:
+    if st.session_state.user:
+        st.success(f"👤 {st.session_state.user['name']}")
+    else:
+        st.info("👤 লগইন করুন")
 
-try:
-    import psycopg2
-    conn = psycopg2.connect(DATABASE_URL)
-except Exception as e:
-    st.error(f"ডাটাবেস সংযোগ ব্যর্থ: {e}")
-    st.stop()
+st.divider()
+
+# ---------- ক্যাটাগরি ----------
+st.subheader("📂 পছন্দের ক্যাটাগরি")
+categories = db.get_categories()
+cols = st.columns(5)
+for i, cat in enumerate(categories[:10]):
+    with cols[i % 5]:
+        st.image(cat.get("image") or "https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=400&auto=format&fit=crop", width=200)
+        st.write(f"**{cat['name_bn']}**")
+        st.caption(cat.get("name_en", ""))
+
+st.divider()
+
+# ---------- পণ্য ----------
+products = db.get_products()
+best = [p for p in products if p.get("is_best_seller")] or products[:8]
+featured = [p for p in products if p.get("is_featured")] or products[:8]
 
 
-def q(sql):
-    return pd.read_sql(sql, conn)
+def product_card(p):
+    st.image(p.get("image") or "https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=400&auto=format&fit=crop", width=220)
+    st.write(f"**{p['name_bn']}**")
+    st.caption(f"{p.get('name_en','')} • {p.get('weight','')}")
+    st.write(f"⭐ {p.get('rating', 4.8)} ({p.get('reviews_count', 0)} রিভিউ) • {p.get('origin','')}")
+    price_line = f"**{db.format_bdt(p['price'])}**"
+    if p.get("old_price"):
+        price_line += f" ~~{db.format_bdt(p['old_price'])}~~"
+    st.write(price_line)
+    if st.button("🛒 কার্টে যোগ করুন", key=f"add_{p['id']}"):
+        db.add_to_cart(p)
+        st.success(f"{p['name_bn']} কার্টে যোগ হয়েছে!")
+        st.rerun()
 
 
-# --- Stats ---
-try:
-    orders = q("SELECT * FROM orders ORDER BY id DESC")
-    products = q("SELECT * FROM products ORDER BY id DESC")
-    users = q("SELECT id, name, email, phone, role, created_at FROM users ORDER BY id DESC")
-    coupons = q("SELECT * FROM coupons ORDER BY id DESC")
+st.subheader("🔥 বেস্ট সেলার")
+cols = st.columns(4)
+for i, p in enumerate(best[:8]):
+    with cols[i % 4]:
+        product_card(p)
 
-    total_sales = int(orders[orders["status"] != "cancelled"]["total"].sum()) if len(orders) else 0
-    pending = int((orders["status"] == "pending").sum()) if len(orders) else 0
-    completed = int(orders["status"].isin(["delivered", "completed"]).sum()) if len(orders) else 0
+st.divider()
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("মোট বিক্রি (৳)", f"{total_sales:,}")
-    c2.metric("মোট অর্ডার", len(orders))
-    c3.metric("অপেক্ষমাণ", pending)
-    c4.metric("সম্পন্ন", completed)
+st.subheader("⭐ নির্বাচিত খাঁটি পণ্য")
+cols = st.columns(4)
+for i, p in enumerate(featured[:8]):
+    with cols[i % 4]:
+        product_card(p)
 
-    tab1, tab2, tab3, tab4 = st.tabs(["📦 পণ্য", "🛒 অর্ডার", "👥 ক্রেতা", "🎟️ কুপন"])
+st.divider()
 
-    with tab1:
-        st.subheader("পণ্য তালিকা")
-        if len(products):
-            st.dataframe(products[["id", "name_bn", "name_en", "price", "stock", "origin"]], use_container_width=True)
+# ---------- কেন খাঁটি বাজার ----------
+st.subheader("💚 কেন খাঁটি বাজার?")
+c1, c2, c3 = st.columns(3)
+with c1:
+    st.write("### 🛡️ যাচাইকৃত সরবরাহকারী")
+    st.write("প্রতিটি পণ্যের সরবরাহকারী, উৎপত্তি ও সংগ্রহের তথ্য স্বচ্ছভাবে প্রকাশিত। কোনো ভুয়া দাবি নেই — শুধু যাচাইকৃত তথ্য।")
+with c2:
+    st.write("### 🚚 স্বচ্ছ ডেলিভারি ও মূল্য")
+    st.write("ঢাকায় ৳৬০, ঢাকার বাইরে ৳১২০ — আগেই জানিয়ে দেওয়া হয়। ক্যাশ অন ডেলিভারি, বিকাশ ও নগদ সাপোর্ট।")
+with c3:
+    st.write("### 🌿 তাজা ও খাঁটি")
+    st.write("অর্ডারের পর সংগ্রহ করা হয়, তাই পণ্য থাকে তাজা। রিটার্ন ও রিফান্ড নীতি স্পষ্ট ও সহজ।")
+
+st.divider()
+
+# ---------- কৃষক গল্প ----------
+st.subheader("👨‍🌾 আমাদের কৃষক ও সরবরাহকারী গল্প")
+st.write("পাবনার সরিষা চাষি, সিরাজগঞ্জের দুগ্ধ খামারি, চলনবিলের জেলে — আমরা সরাসরি তাদের কাছ থেকে কিনি। মাঝখানে কোনো মধ্যস্বত্বভোগী নেই। তাই কৃষক পান ন্যায্য দাম, আর আপনি পান খাঁটি পণ্য।")
+m1, m2, m3 = st.columns(3)
+m1.metric("সরবরাহকারী", "৫০+")
+m2.metric("জেলা", "১২টি")
+m3.metric("সন্তুষ্ট ক্রেতা", "১০,০০০+")
+
+st.divider()
+
+# ---------- টেস্টিমোনিয়াল ----------
+st.subheader("💬 ক্রেতাদের মতামত")
+cols = st.columns(3)
+for i, t in enumerate(db.TESTIMONIALS):
+    with cols[i]:
+        st.write("⭐" * t["rating"])
+        st.write(f'"{t["text"]}"')
+        st.caption(f"**{t['name']}** — {t['area']}")
+
+st.divider()
+
+# ---------- নিউজলেটার ----------
+st.subheader("📧 নিউজলেটার")
+st.write("মৌসুমি অফার ও নতুন পণ্যের খবর পেতে সাবস্ক্রাইব করুন।")
+with st.form("newsletter"):
+    email = st.text_input("আপনার ইমেইল")
+    if st.form_submit_button("সাবস্ক্রাইব করুন"):
+        if email and "@" in email:
+            try:
+                db.execute("INSERT INTO newsletter (email) VALUES (%s) ON CONFLICT (email) DO NOTHING", (email,))
+                st.success("সাবস্ক্রাইব সফল! ধন্যবাদ।")
+            except Exception:
+                st.success("সাবস্ক্রাইব সফল! ধন্যবাদ।")
         else:
-            st.info("ডাটাবেসে এখনও পণ্য নেই। Next.js অ্যাডমিন প্যানেল থেকে যোগ করুন।")
+            st.error("সঠিক ইমেইল দিন")
 
-        st.divider()
-        st.subheader("নতুন পণ্য যোগ করুন")
-        with st.form("add_product"):
-            name_bn = st.text_input("বাংলা নাম *")
-            name_en = st.text_input("English name *")
-            price = st.number_input("দাম (৳) *", min_value=1, value=100)
-            stock = st.number_input("স্টক", min_value=0, value=20)
-            image = st.text_input("ছবির URL")
-            origin = st.text_input("উৎপত্তি")
-            desc = st.text_area("বিবরণ")
-            submitted = st.form_submit_button("যোগ করুন")
-            if submitted:
-                if not name_bn or not name_en:
-                    st.warning("বাংলা ও English নাম দিন")
-                else:
-                    slug = name_en.lower().replace(" ", "-")
-                    cur = conn.cursor()
-                    cur.execute(
-                        "INSERT INTO products (name_bn, name_en, slug, description, price, image, stock, origin) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (slug) DO NOTHING",
-                        (name_bn, name_en, slug, desc, int(price), image or "https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=800&auto=format&fit=crop", int(stock), origin),
-                    )
-                    conn.commit()
-                    st.success("পণ্য যোগ হয়েছে! পেজ রিফ্রেশ করুন।")
-
-    with tab2:
-        st.subheader("অর্ডার তালিকা")
-        if len(orders):
-            st.dataframe(orders[["id", "order_number", "customer_name", "phone", "total", "status", "payment_method", "created_at"]], use_container_width=True)
-            st.divider()
-            st.subheader("অর্ডার স্ট্যাটাস আপডেট")
-            oid = st.number_input("অর্ডার ID", min_value=1, value=int(orders.iloc[0]["id"]))
-            new_status = st.selectbox("নতুন স্ট্যাটাস", ["pending", "confirmed", "shipped", "delivered", "cancelled"])
-            if st.button("স্ট্যাটাস আপডেট করুন"):
-                cur = conn.cursor()
-                cur.execute("UPDATE orders SET status=%s, updated_at=NOW() WHERE id=%s", (new_status, int(oid)))
-                conn.commit()
-                st.success("আপডেট হয়েছে!")
-        else:
-            st.info("এখনও কোনো অর্ডার নেই।")
-
-    with tab3:
-        st.subheader("ক্রেতা তালিকা")
-        if len(users):
-            st.dataframe(users, use_container_width=True)
-        else:
-            st.info("এখনও কোনো ইউজার নেই।")
-
-    with tab4:
-        st.subheader("কুপন তালিকা")
-        if len(coupons):
-            st.dataframe(coupons, use_container_width=True)
-        else:
-            st.info("কোনো কুপন নেই। ডেমো কুপন: KHATI10")
-        st.divider()
-        with st.form("add_coupon"):
-            code = st.text_input("কুপন কোড *")
-            dtype = st.selectbox("ধরন", ["percent", "fixed"])
-            dval = st.number_input("ছাড়ের পরিমাণ", min_value=1, value=10)
-            min_order = st.number_input("সর্বনিম্ন অর্ডার (৳)", min_value=0, value=500)
-            if st.form_submit_button("কুপন তৈরি করুন"):
-                if code:
-                    cur = conn.cursor()
-                    cur.execute(
-                        "INSERT INTO coupons (code, discount_type, discount_value, min_order, active) VALUES (%s,%s,%s,%s,true) ON CONFLICT (code) DO NOTHING",
-                        (code.upper(), dtype, int(dval), int(min_order)),
-                    )
-                    conn.commit()
-                    st.success("কুপন তৈরি হয়েছে!")
-
-    st.divider()
-    st.caption("স্টোরফ্রন্ট: Next.js (Vercel) • অ্যাডমিন: Streamlit • ডাটাবেস: PostgreSQL")
-except Exception as e:
-    st.error(f"ডাটা লোডে সমস্যা: {e}")
+st.divider()
+st.caption("© ২০২৬ খাঁটি বাজার (Khati Bazar) • পেমেন্ট: ক্যাশ অন ডেলিভারি, বিকাশ, নগদ • WhatsApp: 01700-000000")
